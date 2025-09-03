@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Tab Data Table</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 20px; background-color: #f4f5f7; color: #172b4d; }
+        .container { background: white; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); padding: 20px; overflow-x: auto; }
+        .tab-container { border-bottom: 2px solid #ccc; margin-bottom: 15px; padding-left: 5px; }
+        .tab-button { padding: 10px 15px; cursor: pointer; border: none; background-color: transparent; border-bottom: 3px solid transparent; margin-bottom: -2px; font-size: 15px; }
+        .tab-button.active { border-bottom: 3px solid #007bff; font-weight: 600; color: #007bff; }
+        .toolbar { display: flex; gap: 10px; margin-bottom: 20px; align-items: center; flex-wrap: wrap; }
+        .toolbar input, .toolbar button, .toolbar .dropdown { padding: 8px 12px; border-radius: 4px; border: 1px solid #ccc; font-size: 14px; }
+        .toolbar input { flex-grow: 1; min-width: 150px; }
+        .toolbar button { cursor: pointer; background-color: #007bff; color: white; border-color: #007bff; transition: background-color 0.2s; }
+        .toolbar button:hover { background-color: #0056b3; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th, td { border: 1px solid #ddd; padding: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+        th { background-color: #f8f9fa; font-weight: 600; cursor: grab; }
+        td.read-only { background-color: #f8f9fa; color: #6c757d; font-style: italic; }
+        td.editing input { width: 100%; height: 100%; border: 1px solid #007bff; position: absolute; top: 0; left: 0; padding: 11px; font-size: inherit; font-family: inherit; box-sizing: border-box; }
+        th .resizer { position: absolute; top: 0; right: 0; width: 5px; cursor: col-resize; user-select: none; height: 100%; }
+        /* --- NEW CSS FOR LOGOUT BUTTON --- */
+        #logoutBtn {
+            background-color: #6c757d;
+            border-color: #6c757d;
+            margin-left: auto; /* Pushes the button to the far right */
+        }
+        #logoutBtn:hover {
+            background-color: #5a6268;
+        }
+        /* ---------------------------------- */
+    </style>
+</head>
+<body>
+<div class="container">
+    <div id="tab-container" class="tab-container"></div>
+    <div class="toolbar">
+        <input type="text" id="searchInput" placeholder="Search table...">
+        <button id="addRowBtn">Add New Row</button>
+        <button id="addColBtn">Add Column</button>
+        <button id="copySheetBtn">Copy to New Month/Year</button>
+        <div class="dropdown" style="position: relative; display: inline-block;">
+            <button>Show/Hide Columns</button>
+            <div id="colVisibilityDropdown" style="display: none; position: absolute; background-color: #f9f9f9; min-width: 180px; box-shadow: 0 8px 16px rgba(0,0,0,0.2); z-index: 1; border: 1px solid #ddd; border-radius: 4px; padding: 5px; max-height: 200px; overflow-y: auto;"></div>
+        </div>
+        <!-- --- NEW HTML LOGOUT BUTTON --- -->
+        <button id="logoutBtn">Log Out</button>
+        <!-- -------------------------- -->
+    </div>
+    <table id="dataTable">
+        <thead></thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<script>
+    /* --- AUTHENTICATION CHECK --- */
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+        window.location.href = '/index.html';
+    }
+    /* -------------------------- */
+
+    document.addEventListener('DOMContentLoaded', function () {
+        // --- STATE MANAGEMENT ---
+        let sheets = {};
+        let activeSheetName = '';
+
+        // --- DOM ELEMENTS (with new logout button) ---
+        const logoutBtn = document.getElementById('logoutBtn');
+        const table = document.getElementById('dataTable');
+        const thead = table.querySelector('thead');
+        const tbody = table.querySelector('tbody');
+        const searchInput = document.getElementById('searchInput');
+        const addRowBtn = document.getElementById('addRowBtn');
+        const addColBtn = document.getElementById('addColBtn');
+        const copySheetBtn = document.getElementById('copySheetBtn');
+        const colVisibilityDropdown = document.getElementById('colVisibilityDropdown');
+        const tabContainer = document.getElementById('tab-container');
+        const dropdown = document.querySelector('.dropdown');
+
+        dropdown.addEventListener('mouseenter', () => colVisibilityDropdown.style.display = 'block');
+        dropdown.addEventListener('mouseleave', () => colVisibilityDropdown.style.display = 'none');
+
+        // --- NEW JAVASCRIPT FOR LOGOUT ---
+        logoutBtn.addEventListener('click', () => {
+            localStorage.removeItem('authToken'); // Delete the token from storage
+            window.location.href = '/index.html'; // Redirect to the login page
+        });
+        // ---------------------------------
+
+        // --- ALL OTHER SCRIPT CODE FROM STEP 9 ---
+        async function saveData() { try { await fetch('/api/sheets', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify(sheets) }); } catch (error) { console.error('Failed to save data:', error); } }
+        async function loadData() { try { const response = await fetch('/api/sheets', { headers: { 'Authorization': `Bearer ${token}` } }); if (!response.ok) { localStorage.removeItem('authToken'); window.location.href = '/index.html'; return; } const serverData = await response.json(); if (serverData && Object.keys(serverData).length > 0) { sheets = serverData; activeSheetName = Object.keys(sheets)[0]; } else { const now = new Date(); const initialSheetName = now.toLocaleString('default', { month: 'short' }) + ' ' + now.getFullYear(); sheets[initialSheetName] = { headers: [ { key: 'firstName', name: 'First Name', visible: true, width: '150px' }, { key: 'lastName', name: 'Last Name', visible: true, width: '150px' }, { key: 'notes', name: 'Notes', visible: true, width: '250px' }, { key: 'rentOrRuf', name: 'Rent or RUF', visible: true, width: '120px', isCurrency: true }, { key: 'caresOrSoc', name: 'Cares or SOC', visible: true, width: '120px', isCurrency: true }, { key: 'total', name: 'Total', visible: true, width: '120px', calculated: true, isCurrency: true } ], data: [ { firstName: 'John', lastName: 'Doe', notes: 'Example row.', rentOrRuf: 1200, caresOrSoc: 50 } ], sortState: { key: null, direction: 'asc' } }; activeSheetName = initialSheetName; saveData(); } renderAll(); } catch (error) { console.error('Failed to load data:', error); } }
+        const getActiveSheet = () => sheets[activeSheetName];
+        function renderAll() { if (!getActiveSheet()) return; renderTabs(); renderTable(); }
+        function renderTabs() { tabContainer.innerHTML = ''; Object.keys(sheets).forEach(name => { const tabButton = document.createElement('button'); tabButton.className = 'tab-button'; tabButton.textContent = name; if (name === activeSheetName) { tabButton.classList.add('active'); } tabButton.onclick = () => switchSheet(name); tabContainer.appendChild(tabButton); }); }
+        function switchSheet(name) { activeSheetName = name; searchInput.value = ''; renderAll(); }
+        function renderTable() { if (!getActiveSheet()) return; renderHeaders(); renderRows(); renderColumnVisibilityToggle(); attachEventListeners(); }
+        function renderHeaders() { const { headers, sortState } = getActiveSheet(); thead.innerHTML = ''; const tr = document.createElement('tr'); headers.forEach((header) => { if (!header.visible) return; const th = document.createElement('th'); th.textContent = header.name; th.dataset.key = header.key; th.style.width = header.width; th.draggable = true; const resizer = document.createElement('div'); resizer.className = 'resizer'; th.appendChild(resizer); if (sortState.key === header.key) { th.textContent += sortState.direction === 'asc' ? ' ▲' : ' ▼'; } tr.appendChild(th); }); thead.appendChild(tr); }
+        function renderRows() { const { headers, data, sortState } = getActiveSheet(); tbody.innerHTML = ''; const searchTerm = searchInput.value.toLowerCase(); let processedData = data.filter(row => Object.values(row).some(value => String(value).toLowerCase().includes(searchTerm))); if (sortState.key) { processedData.sort((a, b) => { let valA, valB; if (sortState.key === 'total') { valA = (parseFloat(a.rentOrRuf) || 0) + (parseFloat(a.caresOrSoc) || 0); valB = (parseFloat(b.rentOrRuf) || 0) + (parseFloat(b.caresOrSoc) || 0); } else { valA = a[sortState.key]; valB = b[sortState.key]; } if (valA < valB) return sortState.direction === 'asc' ? -1 : 1; if (valA > valB) return sortState.direction === 'asc' ? 1 : -1; return 0; }); } processedData.forEach((row) => { const originalDataIndex = data.indexOf(row); const tr = document.createElement('tr'); headers.forEach(header => { if (!header.visible) return; const td = document.createElement('td'); td.dataset.key = header.key; td.dataset.rowIndex = originalDataIndex; let cellValue; if (header.calculated) { td.classList.add('read-only'); if (header.key === 'total') { cellValue = (parseFloat(row.rentOrRuf) || 0) + (parseFloat(row.caresOrSoc) || 0); } } else { cellValue = row[header.key] || ''; } if (header.isCurrency) { const numericValue = parseFloat(cellValue); td.textContent = isNaN(numericValue) ? '' : numericValue.toLocaleString('en-US', { style: 'currency', currency: 'USD' }); } else { td.textContent = cellValue; } tr.appendChild(td); }); tbody.appendChild(tr); }); }
+        function renderColumnVisibilityToggle() { const { headers } = getActiveSheet(); colVisibilityDropdown.innerHTML = ''; headers.forEach((header) => { const label = document.createElement('label'); label.style.cssText = 'color: black; padding: 8px 12px; display: block; cursor: pointer;'; const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = header.visible; checkbox.onchange = () => { header.visible = checkbox.checked; renderTable(); saveData(); }; label.appendChild(checkbox); label.append(` ${header.name}`); colVisibilityDropdown.appendChild(label); }); }
+        function attachEventListeners() { document.querySelectorAll('.resizer').forEach(resizer => resizer.addEventListener('mousedown', initResize)); document.querySelectorAll('th').forEach(th => { th.addEventListener('click', handleHeaderClick); th.addEventListener('dblclick', handleHeaderDblClick); th.addEventListener('dragstart', handleDragStart); th.addEventListener('dragover', handleDragOver); th.addEventListener('drop', handleDrop); th.addEventListener('dragend', handleDragEnd); }); }
+        searchInput.addEventListener('input', renderRows);
+        addRowBtn.addEventListener('click', () => { const { headers, data } = getActiveSheet(); const newRow = {}; headers.forEach(h => { if (!h.calculated) newRow[h.key] = ''; }); data.push(newRow); renderTable(); saveData(); });
+        addColBtn.addEventListener('click', () => { const { headers, data } = getActiveSheet(); const colName = prompt("Enter new column name:"); if (colName) { const colKey = colName.toLowerCase().replace(/\s+/g, ''); if (headers.some(h => h.key === colKey)) return alert("Column already exists."); headers.push({ key: colKey, name: colName, visible: true, width: '150px' }); data.forEach(row => row[colKey] = ''); renderTable(); saveData(); } });
+        copySheetBtn.addEventListener('click', () => { const newSheetName = prompt("Enter name for new tab (e.g., Oct 2025):"); if (newSheetName && !sheets[newSheetName]) { sheets[newSheetName] = JSON.parse(JSON.stringify(getActiveSheet())); switchSheet(newSheetName); saveData(); } else if (sheets[newSheetName]) { alert("A tab with this name already exists."); } });
+        tbody.addEventListener('dblclick', function(e) { const cell = e.target.closest('td'); if (!cell || cell.classList.contains('editing') || cell.classList.contains('read-only')) return; cell.classList.add('editing'); const rowIndex = cell.dataset.rowIndex; const key = cell.dataset.key; const originalValue = getActiveSheet().data[rowIndex][key]; const input = document.createElement('input'); input.type = 'text'; input.value = originalValue || ''; cell.textContent = ''; cell.appendChild(input); input.focus(); const saveChange = () => { const { data } = getActiveSheet(); data[rowIndex][key] = input.value; renderTable(); saveData(); }; input.addEventListener('blur', saveChange); input.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveChange(); else if (e.key === 'Escape') { renderTable(); } }); });
+        function handleHeaderClick(e) { if (e.target.classList.contains('resizer')) return; const { sortState } = getActiveSheet(); const key = e.target.dataset.key; if (sortState.key === key) { sortState.direction = sortState.direction === 'asc' ? 'desc' : 'asc'; } else { sortState.key = key; sortState.direction = 'asc'; } renderTable(); }
+        function handleHeaderDblClick(e) { const { headers } = getActiveSheet(); const headerConfig = headers.find(h => h.key === e.target.dataset.key); if (e.target.classList.contains('resizer') || (headerConfig && headerConfig.calculated)) return; const newName = prompt("Enter new column name:", headerConfig.name); if (newName) { headerConfig.name = newName; renderTable(); saveData(); } }
+        let currentTh, startX, startWidth; function initResize(e) { currentTh = e.target.parentElement; startX = e.clientX; startWidth = currentTh.offsetWidth; document.addEventListener('mousemove', doResize); document.addEventListener('mouseup', stopResize); }
+        function doResize(e) { const { headers } = getActiveSheet(); const width = startWidth + (e.clientX - startX); if (width > 50) { currentTh.style.width = `${width}px`; const header = headers.find(h => h.key === currentTh.dataset.key); if (header) header.width = `${width}px`; } }
+        function stopResize() { document.removeEventListener('mousemove', doResize); document.removeEventListener('mouseup', stopResize); saveData(); }
+        let draggedIndex = null; function handleDragStart(e) { const th = e.target.closest('th'); const { headers } = getActiveSheet(); draggedIndex = headers.findIndex(h => h.key === th.dataset.key); th.classList.add('dragging'); }
+        function handleDragOver(e) { e.preventDefault(); }
+        function handleDrop(e) { e.preventDefault(); const { headers } = getActiveSheet(); const droppedOnTh = e.target.closest('th'); if (!droppedOnTh || draggedIndex === null) return; const droppedOnIndex = headers.findIndex(h => h.key === droppedOnTh.dataset.key); if (draggedIndex !== droppedOnIndex) { const [draggedHeader] = headers.splice(draggedIndex, 1); headers.splice(droppedOnIndex, 0, draggedHeader); renderTable(); saveData(); } }
+        function handleDragEnd(e) { document.querySelectorAll('th').forEach(th => th.classList.remove('dragging')); draggedIndex = null; }
+        loadData();
+    });
+</script>
+</body>
+</html>
